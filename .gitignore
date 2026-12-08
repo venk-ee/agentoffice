@@ -27,6 +27,8 @@ ENV/
 *.xltx
 *.xltm
 outputs/
+workspace/*
+!workspace/.gitkeep
 
 # IDE & Editor settings
 .vscode/
