@@ -27,6 +27,7 @@ def inspect_workbook(
                 "max_row": ws.max_row,
                 "max_column": ws.max_column,
                 "is_protected": ws.protection.sheet,
+                "merged_cells": sorted(str(r) for r in ws.merged_cells.ranges),
             }
             for ws in wb.worksheets
         }
@@ -75,9 +76,10 @@ class InspectWorkbookTool(BaseTool):
             name="inspect_workbook",
             description=(
                 "Inspect workbook structure and return sheet names, active sheet, "
-                "sheet details, formulas, tables, and named_slots (defined names "
-                "with a 'kind' and 'settable' flag; only settable=true, kind='cell' "
-                "names can be updated via the set_slot action of update_workbook)."
+                "sheet details (dimensions, protection, merged_cells), formulas, "
+                "tables, and named_slots (defined names with a 'kind' and "
+                "'settable' flag; only settable=true, kind='cell' names can be "
+                "updated via the set_slot action of update_workbook)."
             ),
             parameters={
                 "type": "object",

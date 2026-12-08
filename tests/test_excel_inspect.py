@@ -148,3 +148,23 @@ class TestExcelInspect(unittest.TestCase):
         result = tool.execute("nonexistent.xlsx")
         self.assertIn("error", result)
         self.assertIn("FileNotFoundError", result["error"])
+
+    def test_inspect_reports_merged_cells_per_sheet(self):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Report"
+        ws["A1"] = "Title"
+        ws.merge_cells("A1:C1")
+        ws["A2"] = "Group"
+        ws.merge_cells("A2:A3")
+        plain = wb.create_sheet("Plain")
+        plain["A1"] = "No merges"
+        wb.save(self.workspace_path / "merged.xlsx")
+        wb.close()
+
+        result = inspect_workbook(self.workspace, "merged.xlsx")
+        self.assertEqual(
+            result["sheet_details"]["Report"]["merged_cells"],
+            ["A1:C1", "A2:A3"],
+        )
+        self.assertEqual(result["sheet_details"]["Plain"]["merged_cells"], [])
