@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -148,3 +149,105 @@ class TestExcelInspect(unittest.TestCase):
         result = tool.execute("nonexistent.xlsx")
         self.assertIn("error", result)
         self.assertIn("FileNotFoundError", result["error"])
+
+    def test_inspect_reports_merged_cells_per_sheet(self):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Report"
+        ws["A1"] = "Title"
+        ws.merge_cells("A1:C1")
+        ws["A2"] = "Group"
+        ws.merge_cells("A2:A3")
+        plain = wb.create_sheet("Plain")
+        plain["A1"] = "No merges"
+        wb.save(self.workspace_path / "merged.xlsx")
+        wb.close()
+
+        result = inspect_workbook(self.workspace, "merged.xlsx")
+        self.assertEqual(
+            result["sheet_details"]["Report"]["merged_cells"],
+            ["A1:C1", "A2:A3"],
+        )
+        self.assertEqual(result["sheet_details"]["Report"]["merged_cells_count"], 2)
+        self.assertFalse(result["sheet_details"]["Report"]["merged_cells_truncated"])
+        self.assertEqual(result["sheet_details"]["Plain"]["merged_cells"], [])
+        self.assertEqual(result["sheet_details"]["Plain"]["merged_cells_count"], 0)
+        self.assertFalse(result["sheet_details"]["Plain"]["merged_cells_truncated"])
+
+    def test_inspect_caps_merged_cells_with_count_and_truncation(self):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Report"
+        for row in range(1, 151):
+            ws.merge_cells(f"A{row}:B{row}")
+        wb.save(self.workspace_path / "many_merged.xlsx")
+        wb.close()
+
+        result = inspect_workbook(self.workspace, "many_merged.xlsx")
+        details = result["sheet_details"]["Report"]
+        self.assertEqual(details["merged_cells_count"], 150)
+        self.assertEqual(len(details["merged_cells"]), 100)
+        self.assertTrue(details["merged_cells_truncated"])
+
+    def test_large_merged_ranges_keep_trailing_fields_within_clamp(self):
+        # CodeRabbit PR #12: merged_cells precedes formulas/tables/named_slots,
+        # so an unbounded merged list must not push those fields past
+        # AgentMemory's 40,000-char clamp.
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Report"
+        for row in range(1, 3001):
+            ws.merge_cells(f"A{row}:B{row}")
+        ws["D1"] = "=1+1"
+        data = wb.create_sheet("Data")
+        data["A1"] = "Item"
+        data["B1"] = "Price"
+        data["A2"] = "Pen"
+        data["B2"] = 2
+        data.add_table(Table(displayName="DataTable", ref="A1:B2"))
+        wb.defined_names.add(DefinedName("MySlot", attr_text="Data!$B$2"))
+        wb.save(self.workspace_path / "big_merged.xlsx")
+        wb.close()
+
+        result = inspect_workbook(self.workspace, "big_merged.xlsx")
+        serialized = json.dumps(result, default=str)
+        self.assertLessEqual(len(serialized), 40_000)
+        for field in ("formulas", "tables", "named_slots"):
+            self.assertIn(field, result)
+            self.assertIn(f'"{field}"', serialized[:40_000])
+        self.assertEqual(result["formulas"][0]["formula"], "=1+1")
+        self.assertEqual(result["tables"][0]["name"], "DataTable")
+        self.assertEqual(result["named_slots"][0]["name"], "MySlot")
+        details = result["sheet_details"]["Report"]
+        self.assertEqual(details["merged_cells_count"], 3000)
+        self.assertTrue(details["merged_cells_truncated"])
+        self.assertLess(len(details["merged_cells"]), 3000)
+
+    def test_large_formulas_keep_trailing_fields_within_clamp(self):
+        # The whole result must be bounded, not just merged_cells:
+        # thousands of formulas must not crowd out tables/named_slots.
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Calc"
+        for row in range(1, 2001):
+            ws[f"A{row}"] = f"=B{row}+1"
+        data = wb.create_sheet("Data")
+        data["A1"] = "Item"
+        data["B1"] = "Price"
+        data["A2"] = "Pen"
+        data["B2"] = 2
+        data.add_table(Table(displayName="DataTable", ref="A1:B2"))
+        wb.defined_names.add(DefinedName("MySlot", attr_text="Data!$B$2"))
+        wb.save(self.workspace_path / "many_formulas.xlsx")
+        wb.close()
+
+        result = inspect_workbook(self.workspace, "many_formulas.xlsx")
+        serialized = json.dumps(result, default=str)
+        self.assertLessEqual(len(serialized), 40_000)
+        self.assertEqual(result["formulas_count"], 2000)
+        self.assertTrue(result["formulas_truncated"])
+        self.assertLess(len(result["formulas"]), 2000)
+        self.assertEqual(result["tables"][0]["name"], "DataTable")
+        self.assertEqual(result["named_slots"][0]["name"], "MySlot")
+        self.assertFalse(result["tables_truncated"])
+        self.assertFalse(result["named_slots_truncated"])
